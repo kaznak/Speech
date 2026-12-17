@@ -74,6 +74,7 @@ from nemo.collections.speechlm2.vllm.salm.ctc_timestamps import (
     ctc_timestamp_config,
     install_worker_methods,
     read_speaker_prior_weight,
+    read_unrepresentable_characters,
     register_aligner,
     store_alignment_states,
     take_step_hashes,
@@ -256,11 +257,15 @@ class NeMoSpeechLMForConditionalGeneration(
             )
             return
         encoder = self.perception.encoder
-        speaker_prior_weight = read_speaker_prior_weight(ctc_config)
-        if speaker_prior_weight is not None:
+        overrides = {
+            'speaker_logprob_weight': read_speaker_prior_weight(ctc_config),
+            'unrepresentable_characters': read_unrepresentable_characters(ctc_config),
+        }
+        overrides = {key: value for key, value in overrides.items() if value is not None}
+        if overrides:
             encoder.ctc_timestamp_alignment = {
                 **(getattr(encoder, 'ctc_timestamp_alignment', None) or {}),
-                'speaker_logprob_weight': speaker_prior_weight,
+                **overrides,
             }
         encoder.ctc_timestamp_model_path = adapter_path
         device = next(encoder.parameters()).device

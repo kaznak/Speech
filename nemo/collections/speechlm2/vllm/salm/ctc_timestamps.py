@@ -229,6 +229,30 @@ def read_speaker_prior_weight(ctc_config: Any) -> float | None:
     return speaker_prior_weight
 
 
+def read_unrepresentable_characters(ctc_config: Any) -> str | None:
+    """Read how the aligner handles characters outside the CTC vocabulary from a ``ctc_timestamps`` block.
+
+    The config key is ``unrepresentable_characters``, after the aligner's constructor parameter:
+    ``'raise'`` or ``'unk'``. An absent key preserves the aligner's default, ``'raise'``.
+
+    Args:
+        ctc_config (Any): The ``ctc_timestamps`` block, as a dict or an attribute object.
+
+    Returns:
+        str | None: The explicit policy, or None to preserve the default.
+    """
+    value = (
+        ctc_config.get("unrepresentable_characters")
+        if isinstance(ctc_config, dict)
+        else getattr(ctc_config, "unrepresentable_characters", None)
+    )
+    if value is None:
+        return None
+    if value not in ("raise", "unk"):
+        raise ValueError(f"ctc_timestamps.unrepresentable_characters must be 'raise' or 'unk'; got {value!r}.")
+    return value
+
+
 def ctc_adapter_path(ctc_config: Any) -> str | None:
     """Return the adapter path of a checkpoint's ``ctc_timestamps`` block; set means timestamps are on.
 

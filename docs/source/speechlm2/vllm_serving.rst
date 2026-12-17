@@ -24,6 +24,13 @@ word-boundary refinement always runs, with a default cap of 12 frames
 (at most 0.96 seconds). Native inference automatically chooses transcript
 units from the writing script unless ``timestamp_language`` is explicit.
 
+Chinese and Japanese transcripts are aligned one character at a time. By
+default, a character outside the CTC vocabulary fails the alignment of the
+whole transcript (``alignment_failed``). The checkpoint setting
+``ctc_timestamps.unrepresentable_characters: unk`` aligns such a character as
+the unknown token instead; its timestamp then rests on the neighbouring
+characters.
+
 Remove the former ``alignment_backend`` option from native aligner
 configuration; it is no longer accepted. Timestamp generation remains
 opt-in and requires a CTC adapter.

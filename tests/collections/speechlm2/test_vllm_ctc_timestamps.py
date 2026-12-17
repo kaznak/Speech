@@ -835,6 +835,13 @@ def test_speaker_prior_weight_defaults_and_rejects_negative_values():
         ct.read_speaker_prior_weight({"speaker_logprob_weight": -0.1})
 
 
+def test_unrepresentable_characters_defaults_and_rejects_unknown_policies():
+    assert ct.read_unrepresentable_characters({}) is None
+    assert ct.read_unrepresentable_characters(SimpleNamespace(unrepresentable_characters="unk")) == "unk"
+    with pytest.raises(ValueError, match="unrepresentable_characters"):
+        ct.read_unrepresentable_characters({"unrepresentable_characters": "skip"})
+
+
 def test_special_tokens_come_from_the_model_tokenizer(monkeypatch):
     vllm_tokenizers = pytest.importorskip("vllm.tokenizers")
     tokenizer = SimpleNamespace(all_special_tokens=["<s>", "<spk:0>"])
