@@ -210,6 +210,41 @@ def test_character_tokenization_rejects_unknown_characters():
         _character_token_ids(processor, '你', 3)
 
 
+def test_character_tokenization_uses_the_unknown_token_when_allowed():
+    processor = SimpleNamespace(
+        piece_to_id=lambda _: 0, unk_id=lambda: 0, encode=lambda _: [0], id_to_piece=lambda _: '?'
+    )
+    assert _character_token_ids(processor, '翅', 3, allow_unk=True) == [0]
+
+
+def test_character_tokenization_rejects_an_unknown_token_outside_the_ctc_labels():
+    processor = SimpleNamespace(
+        piece_to_id=lambda _: 0, unk_id=lambda: 0, encode=lambda _: [0], id_to_piece=lambda _: '?'
+    )
+    # Labels must be below the blank index; with blank 0, the unknown token (0) is not a label.
+    with pytest.raises(ValueError, match='Unrepresentable character'):
+        _character_token_ids(processor, '翅', 0, allow_unk=True)
+
+
+def test_a_character_outside_the_ctc_vocabulary_fails_the_alignment_by_default():
+    with pytest.raises(ValueError, match='Unrepresentable character'):
+        _character_aligner().prepare_alignment(_UNIFORM_LOG_PROBS, None, ['虫の翅'], audio_durations=[0.96])
+
+
+def test_the_unk_policy_aligns_a_character_outside_the_ctc_vocabulary():
+    aligner = _character_aligner(unrepresentable_characters='unk')
+    prepared = aligner.prepare_alignment(_UNIFORM_LOG_PROBS, None, ['虫の翅'], audio_durations=[0.96])
+    words = prepared['records'][0]['words']
+    assert [w['word'] for w in words] == ['虫', 'の', '翅']
+    assert [w['token_ids'] for w in words] == [[1], [2], [0]]
+    assert [w['word'] for w in aligner.align_prepared(prepared)[0]['speaker_word_timestamps'][0]] == ['虫', 'の', '翅']
+
+
+def test_unrepresentable_characters_policy_is_validated():
+    with pytest.raises(ValueError, match='unrepresentable_characters'):
+        MultiSpeakerSOTWordTimestampAligner(unrepresentable_characters='skip')
+
+
 @pytest.mark.parametrize("target", [[1, 2], [1, 1]])
 @pytest.mark.parametrize("use_prior", [False, True])
 @pytest.mark.parametrize("frames", range(3, 7))
@@ -1233,3 +1268,22 @@ def _refined_boundary_words(rows, segments):
     refined = _refine_word_timestamps(result, 24)
     assert result['diarization_timestamps'] == segments
     return refined['speaker_word_timestamps'][0]
+
+
+_UNIFORM_LOG_PROBS = torch.log_softmax(torch.zeros(1, 12, 4), -1)
+
+
+def _character_aligner(**options):
+    """Japanese character aligner whose CTC vocabulary holds 虫 (1) and の (2); other characters are unknown (0)."""
+    vocabulary = {'虫': 1, 'の': 2}
+    pieces = {index: piece for piece, index in vocabulary.items()}
+    processor = SimpleNamespace(
+        piece_to_id=lambda text: vocabulary.get(text, 0),
+        unk_id=lambda: 0,
+        encode=lambda text: [vocabulary.get(text, 0)],
+        id_to_piece=lambda index: pieces.get(index, '<unk>'),
+        decode=lambda ids: ''.join(pieces[index] for index in ids),
+    )
+    return MultiSpeakerSOTWordTimestampAligner(
+        tokenizer=SimpleNamespace(tokenizer=processor), blank_id=3, timestamp_language='ja', **options
+    )

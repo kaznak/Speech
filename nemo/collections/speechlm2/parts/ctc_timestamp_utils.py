@@ -422,6 +422,7 @@ class MultiSpeakerSOTWordTimestampAligner:
         maximum_token_len: float = 1.0364,
         max_word_frames: int = 19,
         timestamp_language: Optional[str] = None,
+        unrepresentable_characters: str = 'raise',
         special_token_ignored: Optional[Sequence[str]] = None,
         special_token_added: Optional[Sequence[str]] = None,
         epsilon: float = 1.0e-6,
@@ -466,6 +467,9 @@ class MultiSpeakerSOTWordTimestampAligner:
             timestamp_language (Optional[str]): Explicit alignment-unit policy: zh/ja characters,
                 th newmm words, or unchanged whitespace words for other languages. None selects
                 per-transcript script detection.
+            unrepresentable_characters (str): Handling of a character unit outside the CTC vocabulary.
+                ``'raise'`` fails the transcript's alignment. ``'unk'`` aligns the character as the
+                tokenizer's unknown token, so its timestamp is only as precise as its neighbours allow.
             special_token_ignored (Optional[Sequence[str]]): Case-insensitive glob patterns excluded
                 from acoustic alignment. Defaults to ``<spk:*>``, ``<sty:stt:*>``, ``<sty:end:*>``.
                 Ignored patterns take precedence over added patterns. Speaker tags always route
@@ -548,6 +552,9 @@ class MultiSpeakerSOTWordTimestampAligner:
             raise ValueError("max_word_frames must be a positive integer.")
         self.max_word_frames = max_word_frames
         self.timestamp_language = timestamp_language
+        if unrepresentable_characters not in ('raise', 'unk'):
+            raise ValueError("unrepresentable_characters must be 'raise' or 'unk'.")
+        self.unrepresentable_characters = unrepresentable_characters
         self.special_token_ignored = _timestamp_special_token_patterns(
             special_token_ignored, self._DEFAULT_SPECIAL_TOKEN_IGNORED, 'special_token_ignored'
         )
@@ -1402,7 +1409,12 @@ class MultiSpeakerSOTWordTimestampAligner:
         if any(word.get('alignment_unit') == 'character' for word in words):
             return [
                 (
-                    _character_token_ids(self.tokenizer.tokenizer, word['word'], blank_id)
+                    _character_token_ids(
+                        self.tokenizer.tokenizer,
+                        word['word'],
+                        blank_id,
+                        allow_unk=self.unrepresentable_characters == 'unk',
+                    )
                     if word.get('alignment_unit') == 'character'
                     else self._tokenize_word_stream([word], blank_id)[0]
                 )
@@ -2981,7 +2993,7 @@ def _timestamp_units(words, language):
     return output
 
 
-def _character_token_ids(processor, character, blank_id):
+def _character_token_ids(processor, character, blank_id, allow_unk=False):
     """
     Represent a character with existing CTC pieces, without introducing word-boundary pieces.
     Uses the character's own piece when it exists, else its encoding without bare ``▁`` pieces. The
@@ -2991,6 +3003,8 @@ def _character_token_ids(processor, character, blank_id):
         processor (Any): SentencePiece processor of the CTC tokenizer.
         character (str): Character to represent.
         blank_id (int): CTC blank class index; every ID must be below it.
+        allow_unk (bool): Represent a character outside the vocabulary with the unknown token
+            instead of raising.
 
     Returns:
         List[int]: CTC token IDs for the character.
@@ -3001,9 +3015,12 @@ def _character_token_ids(processor, character, blank_id):
         if index != processor.unk_id()
         else [token for token in processor.encode(character) if processor.id_to_piece(token) != '▁']
     )
+    unk_id = processor.unk_id()
+    if allow_unk and unk_id in ids and 0 <= unk_id < blank_id:
+        return [unk_id]
     if (
         not ids
-        or processor.unk_id() in ids
+        or unk_id in ids
         or min(ids) < 0
         or max(ids) >= blank_id
         or ''.join(_lexical_characters(processor.decode(ids))) != character
